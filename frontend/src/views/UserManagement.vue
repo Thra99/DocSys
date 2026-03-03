@@ -162,7 +162,7 @@ const deleteUser = (user: any) => {
   }).catch(() => {});
 };
 
-// 🚀 核心功能：移交管理员
+//   核心功能：移交管理员
 const transferAdmin = (user: any) => {
   ElMessageBox.confirm(
     `高危操作：确定要将【系统最高控制权】移交给 ${user.username} 吗？\n移交后您将变回普通L5管理员，且无法撤销！`, 

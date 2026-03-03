@@ -1,6 +1,8 @@
 from rest_framework import serializers
 from django.contrib.auth.models import User
 from .models import Folder, Document, UserProfile
+from .models import Folder, Document, UserProfile, Tag
+
 
 class UserProfileSerializer(serializers.ModelSerializer):
     class Meta:
@@ -35,10 +37,44 @@ class FolderSerializer(serializers.ModelSerializer):
         read_only_fields = ['creator', 'created_at']
 
 class DocumentSerializer(serializers.ModelSerializer):
+    #  新增：拦截 tags 字段，允许前后端使用字符串列表进行数据交互
+    tags = serializers.ListField(
+        child=serializers.CharField(max_length=50), 
+        required=False,
+        write_only=True
+    )
+
     class Meta:
         model = Document
         fields = '__all__'
         read_only_fields = ['creator', 'updated_at']
+
+    #  新增：发给前端时，把 Tag 对象列表转换成字符串数组
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        ret['tags'] = [tag.name for tag in instance.tags.all()]
+        ret['view_count'] = instance.view_count
+        return ret
+
+    #  新增：保存新建的文档时，自动创建不存在的标签并关联
+    def create(self, validated_data):
+        tags_data = validated_data.pop('tags', [])
+        doc = super().create(validated_data)
+        for tag_name in tags_data:
+            tag, _ = Tag.objects.get_or_create(name=tag_name)
+            doc.tags.add(tag)
+        return doc
+
+    #  新增：更新文档时，同步更新标签
+    def update(self, instance, validated_data):
+        tags_data = validated_data.pop('tags', None)
+        doc = super().update(instance, validated_data)
+        if tags_data is not None:
+            doc.tags.clear() # 先清空旧标签
+            for tag_name in tags_data:
+                tag, _ = Tag.objects.get_or_create(name=tag_name)
+                doc.tags.add(tag)
+        return doc
 
 
 # ================= 新增序列化器 =================
@@ -55,7 +91,7 @@ class CommentSerializer(serializers.ModelSerializer):
 class SimpleDocumentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Document
-        fields = ['id', 'title', 'visibility_level', 'updated_at']
+        fields = ['id', 'title', 'visibility_level', 'updated_at', 'view_count']
 
 class FavoriteSerializer(serializers.ModelSerializer):
     document_info = SimpleDocumentSerializer(source='document', read_only=True)

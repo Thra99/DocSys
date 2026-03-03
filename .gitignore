@@ -1,0 +1,20 @@
+# 安全相关（绝对不能上传）
+.env
+
+# Python 后端相关
+venv/
+*.pyc
+__pycache__/
+db.sqlite3
+.pytest_cache/
+
+# Vue 前端相关
+node_modules/
+dist/
+.eslintcache
+
+# 系统与编辑器相关
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

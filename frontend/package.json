@@ -12,6 +12,7 @@
     "@element-plus/icons-vue": "^2.3.2",
     "@kangc/v-md-editor": "^2.3.18",
     "axios": "^1.13.5",
+    "codemirror": "^5.65.21",
     "element-plus": "^2.13.2",
     "html2pdf.js": "^0.14.0",
     "prismjs": "^1.30.0",
@@ -19,6 +20,7 @@
     "vue-router": "^5.0.3"
   },
   "devDependencies": {
+    "@types/codemirror": "^5.60.17",
     "@types/node": "^24.10.1",
     "@types/prismjs": "^1.26.6",
     "@vitejs/plugin-vue": "^6.0.2",

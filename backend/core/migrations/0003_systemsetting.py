@@ -14,7 +14,7 @@ class Migration(migrations.Migration):
             name='SystemSetting',
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('system_name', models.CharField(default='🚀 DocSys 知识库', max_length=100)),
+                ('system_name', models.CharField(default='  DocSys 知识库', max_length=100)),
             ],
         ),
     ]

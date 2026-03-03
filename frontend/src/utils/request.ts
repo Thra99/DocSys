@@ -1,8 +1,9 @@
 import axios from 'axios';
 
 const request = axios.create({
-  baseURL: 'http://127.0.0.1:8000/api', // 指向 Django 后端
-  timeout: 5000
+  // 这里的优先级是：生产环境配置 > 开发环境代理
+  baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
+  timeout: 5000,
 });
 
 // 请求拦截器：自动携带 Token

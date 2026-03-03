@@ -48,7 +48,7 @@
             <p>一旦您注销账号，您的个人资料将无法恢复。您创建的公开文档将会保留，但与您账号的绑定关系将被解除。</p>
             <el-alert 
               v-if="isSystemAdmin" 
-              title="您是第一系统管理员，无法直接注销账号！请先前往【用户管理】将创始人身份转让给其他L5管理员。" 
+              title="您是第一系统管理员，无法直接注销账号！请先前往【用户管理】将管理员身份转让给其他L5管理员。" 
               type="error" 
               show-icon 
               :closable="false"
@@ -133,7 +133,7 @@ const saveProfile = async () => {
   }
 };
 
-// 🚀 核心功能：注销账号
+//   核心功能：注销账号
 const handleDeleteAccount = () => {
   ElMessageBox.confirm(
     '确认要永久注销该账号吗？此操作不可逆，您的个人数据将被清空！', 

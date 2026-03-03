@@ -1,26 +1,41 @@
+import random
+import markdown
+import pdfkit
+from docx import Document as DocxDocument
+from urllib.parse import quote
+
+from django.conf import settings
+from django.core.mail import send_mail
+from django.core.cache import cache
+from django.utils import timezone
+from django.db.models import Q, Count
+from django.contrib.auth import authenticate
+from django.contrib.auth.models import User
+from django.http import HttpResponse
+
 from rest_framework import status, generics, viewsets, permissions
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny, IsAuthenticated, IsAdminUser
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
-from django.contrib.auth import authenticate
-from django.contrib.auth.models import User
 from rest_framework.authtoken.models import Token
-from django.db.models import Q
-from .models import UserProfile, Folder, Document, EmailVerificationCode, SystemSetting, DocumentVersion
-from .serializers import UserSerializer, RegisterSerializer, FolderSerializer, DocumentSerializer
-import random
-from django.conf import settings
-from django.core.mail import send_mail
-from django.utils import timezone
-from .models import Comment, Favorite, ViewHistory, ShareLink
-from .serializers import CommentSerializer, FavoriteSerializer, ViewHistorySerializer
 
-# 🚀 核心防线：拦截 L1 访客的任何写操作
+from .models import (
+    UserProfile, Folder, Document, EmailVerificationCode, 
+    SystemSetting, DocumentVersion, Comment, Favorite, 
+    ViewHistory, ShareLink
+)
+from .serializers import (
+    UserSerializer, RegisterSerializer, FolderSerializer, 
+    DocumentSerializer, CommentSerializer, FavoriteSerializer, 
+    ViewHistorySerializer
+)
+from .documents import DocumentIndex
+
 class IsL2OrHigherToModify(permissions.BasePermission):
     def has_permission(self, request, view):
-        if request.method in permissions.SAFE_METHODS: # GET 请求直接放行
+        if request.method in permissions.SAFE_METHODS:
             return True
         user_level = request.user.profile.level if hasattr(request.user, 'profile') else 1
         if user_level == 1:
@@ -113,7 +128,7 @@ def manage_users(request, pk=None):
             'id': u.id, 'username': u.username, 'email': u.email,
             'level': getattr(u.profile, 'level', 1),
             'is_system_admin': getattr(u.profile, 'is_system_admin', False)
-        } for u in users]
+        } for u in users] 
         return Response(data)
 
     target_user = User.objects.get(pk=pk)
@@ -137,7 +152,7 @@ def manage_users(request, pk=None):
         if target_user == request.user:
             return Response({'error': '不能在管理界面删除自己'}, status=400)
         if target_is_sys_admin:
-            return Response({'error': '无法删除系统最高创始人！'}, status=403)
+            return Response({'error': '无法删除系统最高管理员！'}, status=403)
         if not is_sys_admin and target_level >= req_level:
             return Response({'error': '您无权删除同级或上级成员'}, status=403)
         
@@ -173,19 +188,34 @@ class FolderViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         user_level = user.profile.level if hasattr(user, 'profile') else 1
-        if getattr(user.profile, 'is_system_admin', False) or user_level == 5:
-            qs = Folder.objects.all()
-        else:
-            qs = Folder.objects.filter(Q(visibility_level__lte=user_level) | Q(creator=user)).distinct()
+        is_admin = getattr(user.profile, 'is_system_admin', False) or user_level == 5
         search_query = self.request.query_params.get('search', None)
-        if search_query: qs = qs.filter(name__icontains=search_query)
-        return qs
+
+        if search_query:
+            qs = Folder.objects.all() if is_admin else Folder.objects.filter(Q(visibility_level__lte=user_level) | Q(creator=user)).distinct()
+            return qs.filter(name__icontains=search_query)
+
+        cache_key = f'folders_list_level_{user_level}_admin_{is_admin}'
+        qs_ids = cache.get(cache_key)
+
+        if qs_ids is None:
+            qs = Folder.objects.all() if is_admin else Folder.objects.filter(Q(visibility_level__lte=user_level) | Q(creator=user)).distinct()
+            qs_ids = list(qs.values_list('id', flat=True))
+            cache.set(cache_key, qs_ids, getattr(settings, 'CACHE_TTL', 900))
+
+        return Folder.objects.filter(id__in=qs_ids)
 
     def perform_create(self, serializer):
         serializer.save(creator=self.request.user)
+        cache.clear() 
         
     def perform_update(self, serializer):
         serializer.save()
+        cache.clear()
+
+    def perform_destroy(self, instance):
+        instance.delete()
+        cache.clear()
 
 class DocumentViewSet(viewsets.ModelViewSet):
     serializer_class = DocumentSerializer
@@ -210,6 +240,54 @@ class DocumentViewSet(viewsets.ModelViewSet):
         doc = serializer.save()
         DocumentVersion.objects.create(document=doc, title=doc.title, content=doc.content, editor=self.request.user)
 
+    #  拦截原本用来加载文档内容的 retrieve 方法！
+    def retrieve(self, request, *args, **kwargs):
+        export_format = request.query_params.get('export_format')
+        
+        # 1. 如果有导出要求
+        if export_format:
+            doc = self.get_object() 
+            export_format = export_format.lower()
+            
+            if export_format == 'word':
+                docx = DocxDocument()
+                docx.add_heading(doc.title, 0)
+                for line in (doc.content or '').split('\n'):
+                    line = line.strip()
+                    if not line: continue
+                    if line.startswith('# '): docx.add_heading(line[2:], level=1)
+                    elif line.startswith('## '): docx.add_heading(line[3:], level=2)
+                    elif line.startswith('### '): docx.add_heading(line[4:], level=3)
+                    else: docx.add_paragraph(line)
+                response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+                response['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(doc.title)}.docx"
+                docx.save(response)
+                return response
+
+            elif export_format == 'pdf':
+                html_content = markdown.markdown(doc.content or '', extensions=['tables', 'fenced_code'])
+                full_html = f"<html><head><meta charset='utf-8'><style>body{{font-family:'Microsoft YaHei',sans-serif;padding:30px;}}h1{{text-align:center;}}</style></head><body><h1>{doc.title}</h1>{html_content}</body></html>"
+                options = {'page-size': 'A4', 'encoding': "UTF-8"}
+                try:
+                    path_wkhtmltopdf = r'H:\wkhtmltopdf\bin\wkhtmltopdf.exe'
+                    config = pdfkit.configuration(wkhtmltopdf=path_wkhtmltopdf)
+                    pdf = pdfkit.from_string(full_html, False, options=options, configuration=config)
+                    response = HttpResponse(pdf, content_type='application/pdf')
+                    response['Content-Disposition'] = f"attachment; filename*=UTF-8''{quote(doc.title)}.pdf"
+                    return response
+                except Exception as e:
+                    return Response({'error': f'PDF生成失败: {str(e)}'}, status=500)
+
+        #  2. 关键修复：这是兜底逻辑！
+        # 如果不是导出请求，一定要执行这一行。
+        # ⚠️ 注意：它的缩进必须和第 138 行的 "if export_format:" 完全对齐！
+        return super().retrieve(request, *args, **kwargs)
+    
+
+
+
+
+# ================= 其他函数视图 =================
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def send_reset_code(request):
@@ -269,10 +347,7 @@ def get_single_version(request, version_id):
         return Response({'title': version.title, 'content': version.content})
     except DocumentVersion.DoesNotExist:
         return Response({'error': '版本不存在'}, status=404)
-    
-# ================= 新增：评论、收藏、浏览历史、分享 接口 =================
 
-# 1. 评论功能 (获取评论 & 发表评论)
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def document_comments(request, doc_id):
@@ -287,14 +362,12 @@ def document_comments(request, doc_id):
         return Response(serializer.data)
         
     elif request.method == 'POST':
-        # L1 访客也可以评论，如果想限制 L1 不能评论，这里可以加判断
         content = request.data.get('content')
         if not content:
             return Response({'error': '评论内容不能为空'}, status=400)
         Comment.objects.create(document=doc, user=request.user, content=content)
         return Response({'message': '评论成功'})
 
-# 2. 收藏功能 (切换收藏状态 & 获取收藏列表)
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def favorite_document(request, doc_id=None):
@@ -303,7 +376,7 @@ def favorite_document(request, doc_id=None):
         doc = Document.objects.get(id=doc_id)
         fav, created = Favorite.objects.get_or_create(user=request.user, document=doc)
         if not created:
-            fav.delete() # 已经收藏了，再次点击就是取消收藏
+            fav.delete()
             return Response({'is_favorited': False, 'message': '已取消收藏'})
         return Response({'is_favorited': True, 'message': '收藏成功'})
         
@@ -318,14 +391,14 @@ def check_favorite_status(request, doc_id):
     is_fav = Favorite.objects.filter(user=request.user, document_id=doc_id).exists()
     return Response({'is_favorited': is_fav})
 
-# 3. 浏览历史功能 (记录浏览 & 获取最近一周记录)
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def view_history(request, doc_id=None):
     if request.method == 'POST':
-        # 记录浏览历史：打开文档时调用
         if not doc_id: return Response(status=400)
         doc = Document.objects.get(id=doc_id)
+        doc.view_count += 1
+        doc.save(update_fields=['view_count'])
         ViewHistory.objects.update_or_create(
             user=request.user, document=doc,
             defaults={'viewed_at': timezone.now()}
@@ -333,7 +406,6 @@ def view_history(request, doc_id=None):
         return Response({'message': '记录成功'})
         
     elif request.method == 'GET':
-        # 获取最近一周的历史，最多 20 条
         one_week_ago = timezone.now() - timezone.timedelta(days=7)
         histories = ViewHistory.objects.filter(
             user=request.user, viewed_at__gte=one_week_ago
@@ -341,17 +413,15 @@ def view_history(request, doc_id=None):
         serializer = ViewHistorySerializer(histories, many=True)
         return Response(serializer.data)
 
-# 4. 分享链接功能
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def generate_share_link(request, doc_id):
     doc = Document.objects.get(id=doc_id)
-    # 给这个文档生成一个唯一的分享链接，已经生成过的直接返回
     share, created = ShareLink.objects.get_or_create(document=doc, created_by=request.user)
     return Response({'share_uuid': share.id})
 
 @api_view(['GET'])
-@permission_classes([AllowAny]) # ⚠️ 允许任何人（包括未登录用户）通过 UUID 访问
+@permission_classes([AllowAny])
 def get_shared_document(request, share_uuid):
     try:
         share = ShareLink.objects.get(id=share_uuid)
@@ -364,3 +434,51 @@ def get_shared_document(request, share_uuid):
         })
     except ShareLink.DoesNotExist:
         return Response({'error': '分享链接无效或已过期'}, status=404)
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def global_search(request):
+    query = request.query_params.get('q', '')
+    if not query:
+        return Response([])
+
+    user_level = request.user.profile.level if hasattr(request.user, 'profile') else 1
+    is_admin = getattr(request.user.profile, 'is_system_admin', False) or user_level == 5
+
+    search = DocumentIndex.search().query("multi_match", query=query, fields=['title^3', 'content'])
+
+    results = []
+    for hit in search[:15]:
+        if is_admin or hit.visibility_level <= user_level:
+            results.append({
+                'id': hit.id, 'title': hit.title, 'folder': hit.folder_id,
+                'creator': hit.creator_name, 'snippet': hit.content[:80] + '...' if hit.content else '' 
+            })
+
+    return Response(results)
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def recommend_documents(request, doc_id):
+    try:
+        current_doc = Document.objects.get(id=doc_id)
+    except Document.DoesNotExist:
+        return Response({'error': '文档不存在'}, status=404)
+
+    user_level = request.user.profile.level if hasattr(request.user, 'profile') else 1
+    is_admin = getattr(request.user.profile, 'is_system_admin', False) or user_level == 5
+
+    if is_admin:
+        base_qs = Document.objects.exclude(id=doc_id)
+    else:
+        base_qs = Document.objects.filter(Q(visibility_level__lte=user_level) | Q(creator=request.user)).exclude(id=doc_id).distinct()
+
+    current_tags = current_doc.tags.all()
+    if current_tags.exists():
+        recs = base_qs.filter(tags__in=current_tags).annotate(common_tags=Count('tags')).order_by('-common_tags', '-updated_at')[:5]
+    else:
+        recs = base_qs.filter(folder=current_doc.folder).order_by('-updated_at')[:5]
+
+    data = [{'id': d.id, 'title': d.title, 'updated_at': d.updated_at} for d in recs]
+    return Response(data)
+

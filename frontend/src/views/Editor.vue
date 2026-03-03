@@ -1,5 +1,5 @@
 <template>
-  <div class="editor-container">
+  <div class="editor-layout">
     <header class="editor-header">
       <div class="header-left">
         <el-button class="back-btn" :icon="ArrowLeft" circle @click="goBack" title="返回" />
@@ -9,7 +9,7 @@
           class="title-input"
           :disabled="userLevel === 1"
         />
-        <el-tag v-if="userLevel === 1" type="danger" effect="dark" style="margin-left: 10px;">访客只读模式</el-tag>
+        <el-tag v-if="userLevel === 1" type="danger" effect="dark" style="margin-left: 10px;">访客只读</el-tag>
       </div>
 
       <div class="header-right">
@@ -18,7 +18,7 @@
           <span class="save-status" :class="statusClass">{{ saveStatus }}</span>
         </div>
         
-        <el-select v-if="userLevel > 1" v-model="doc.visibility_level" class="glass-select" style="width: 110px;">
+        <el-select v-if="userLevel > 1" v-model="doc.visibility_level" class="glass-select" style="width: 105px;">
           <template #prefix><el-icon><Lock /></el-icon></template>
           <el-option label="L1 公开" :value="1" />
           <el-option label="L2 内部" :value="2" />
@@ -27,42 +27,124 @@
           <el-option label="L5 私有" :value="5" />
         </el-select>
 
-        <el-dropdown v-if="userLevel > 1" @command="handleMoreCommand" trigger="click" class="more-dropdown">
+        <div class="action-group" v-if="!isNewDoc">
+          <el-dropdown @command="changeTheme" trigger="click">
+            <el-button class="glass-btn icon-only-btn" :icon="Brush" title="阅读背景" />
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="#FFFFFF">极简白 (默认)</el-dropdown-item>
+                <el-dropdown-item command="#F2FBF7">护眼绿 </el-dropdown-item>
+                <el-dropdown-item command="#FAF9DE">羊皮纸 </el-dropdown-item>
+                <el-dropdown-item command="#F4F8FC">宁静蓝 </el-dropdown-item>
+                <el-dropdown-item command="#FFF5F5">樱花粉 </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+
+          <el-button class="glass-btn icon-only-btn" :icon="isFavorited ? StarFilled : Star" :class="{'is-active-star': isFavorited}" title="收藏文档" @click="toggleFavorite" />
+          <el-button class="glass-btn icon-only-btn" :icon="Share" title="分享链接" @click="generateShare" />
+          <el-button class="glass-btn icon-only-btn" :icon="ChatDotRound" title="文档评论" @click="commentDrawer = true" />
+        </div>
+
+        <el-dropdown v-if="userLevel > 1" @command="handleMoreCommand" trigger="click">
           <el-button class="glass-btn icon-only-btn" :icon="MoreFilled" title="更多操作" />
           <template #dropdown>
             <el-dropdown-menu class="modern-dropdown-menu">
-              <el-dropdown-item command="history" :icon="Clock" :disabled="isNewDoc">
-                版本历史回滚
-              </el-dropdown-item>
-              
-              <el-dropdown-item command="export_md" :icon="Download" divided>下载 Markdown 源文件</el-dropdown-item>
-              <el-dropdown-item command="export_pdf" :icon="Document">导出为 PDF 文档</el-dropdown-item>
-              <el-dropdown-item command="export_word" :icon="Document">导出为 Word 文档</el-dropdown-item>
-              <el-dropdown-item command="export_html" :icon="Monitor">导出为 HTML 网页</el-dropdown-item>
-
-              <el-dropdown-item command="delete" :icon="Delete" divided class="danger-item" :disabled="isNewDoc">
-                永久删除文档
-              </el-dropdown-item>
+              <el-dropdown-item command="history" :icon="Clock" :disabled="isNewDoc">版本历史回滚</el-dropdown-item>
+              <el-dropdown-item command="export_md" :icon="Download" divided>下载 Markdown</el-dropdown-item>
+              <el-dropdown-item command="export_pdf" :icon="Document">导出为 PDF</el-dropdown-item>
+              <el-dropdown-item command="export_word" :icon="Document">导出为 Word</el-dropdown-item>
+              <el-dropdown-item command="delete" :icon="Delete" divided class="danger-item" :disabled="isNewDoc">永久删除文档</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
 
-        <el-button v-if="userLevel > 1" type="primary" :icon="Check" :loading="saving" class="save-btn" @click="saveDocument">
-          保存
-        </el-button>
+        <el-button v-if="userLevel > 1" type="primary" :icon="Check" :loading="saving" class="save-btn" @click="saveDocument">保存</el-button>
       </div>
     </header>
 
     <main class="editor-main" v-loading="loading">
-      <v-md-editor 
-        v-model="doc.content" 
-        height="100%"
-        @change="triggerAutoSave"
-        @save="saveDocument"
-        id="markdown-editor"
-        :mode="userLevel === 1 ? 'preview' : 'editable'"
-      ></v-md-editor>
+      <div class="editor-content-wrapper">
+        <div class="paper-container" :style="{ backgroundColor: currentTheme }">
+          
+          <div class="tag-section" v-if="userLevel > 1 || doc.tags.length > 0">
+            <el-icon class="tag-icon"><PriceTag /></el-icon>
+            <el-tag
+              v-for="tag in doc.tags"
+              :key="tag"
+              :closable="userLevel > 1"
+              @close="handleCloseTag(tag)"
+              class="doc-tag"
+              size="small"
+            >
+              {{ tag }}
+            </el-tag>
+            <template v-if="userLevel > 1">
+              <el-input
+                v-if="tagInputVisible"
+                ref="TagInputRef"
+                v-model="tagInputValue"
+                class="tag-input"
+                size="small"
+                @keyup.enter="handleTagInputConfirm"
+                @blur="handleTagInputConfirm"
+              />
+              <el-button v-else class="button-new-tag" size="small" @click="showTagInput">
+                + 标签
+              </el-button>
+            </template>
+          </div>
+
+          <v-md-editor 
+            ref="editorInstance"
+            v-model="doc.content" 
+            class="yuque-editor"
+            @change="handleEditorChange"
+            @save="saveDocument"
+            id="markdown-editor"
+            :mode="userLevel === 1 ? 'preview' : 'editable'"
+          ></v-md-editor>
+        </div>
+
+        <aside class="toc-sidebar" v-if="titles.length > 0">
+          <div class="toc-header">
+            <el-icon><Expand /></el-icon>
+            <span>目录大纲</span>
+          </div>
+          <el-scrollbar>
+            <div class="toc-list">
+              <div 
+                v-for="(anchor, index) in titles" 
+                :key="index" 
+                :class="['toc-item', `toc-level-${anchor.level}`]"
+                @click="scrollToTitle(anchor.lineIndex)"
+              >
+                {{ anchor.title }}
+              </div>
+            </div>
+          </el-scrollbar>
+        </aside>
+      </div>
     </main>
+
+    <el-drawer v-model="commentDrawer" title="文档评论讨论" size="350px">
+      <div class="comment-container" v-loading="loadingComments">
+        <div class="comment-list">
+          <el-empty v-if="comments.length === 0" description="暂无评论，来做第一个发言的人吧" />
+          <div v-for="c in comments" :key="c.id" class="comment-item">
+            <div class="c-header">
+              <span class="c-user">{{ c.username }}</span>
+              <span class="c-time">{{ new Date(c.created_at).toLocaleString() }}</span>
+            </div>
+            <div class="c-content">{{ c.content }}</div>
+          </div>
+        </div>
+        <div class="comment-input-area" v-if="userLevel > 1">
+          <el-input v-model="newComment" type="textarea" :rows="3" placeholder="写下你的想法..." />
+          <el-button type="primary" style="margin-top: 10px; width: 100%;" @click="submitComment">发表评论</el-button>
+        </div>
+      </div>
+    </el-drawer>
 
     <el-drawer v-model="historyDrawer" title="文档版本历史" size="350px">
       <div v-loading="loadingHistory">
@@ -74,23 +156,26 @@
             </el-card>
           </el-timeline-item>
         </el-timeline>
-        <el-empty v-if="versions.length === 0" description="暂无历史版本，试着修改并保存几次吧" />
       </div>
     </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue';
+import { ref, watch, computed, onMounted, onBeforeUnmount, nextTick } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus'; 
 import request from '../utils/request';
-import html2pdf from 'html2pdf.js';
-// 🚀 引入了更多的图标以支持聚合菜单
-import { Lock, Download, Clock, Delete, Check, ArrowLeft, MoreFilled, Document, Monitor } from '@element-plus/icons-vue';
+
+import { 
+  Lock, Download, Clock, Delete, Check, ArrowLeft, MoreFilled, 
+  Document, Brush, Star, StarFilled, Share, ChatDotRound, 
+  PriceTag, Expand 
+} from '@element-plus/icons-vue';
 
 const route = useRoute();
 const router = useRouter();
+const editorInstance = ref();
 
 const userLevel = ref(Number(localStorage.getItem('level')) || 1);
 const paramId = Array.isArray(route.params.id) ? route.params.id[0] : route.params.id;
@@ -103,8 +188,79 @@ const saving = ref(false);
 const saveStatus = ref('已加载');
 const isReadyToSave = ref(false); 
 
-const doc = ref({ title: '', content: '', visibility_level: 5 });
+const doc = ref({ 
+  title: '', 
+  content: '', 
+  visibility_level: 5,
+  tags: [] as string[]
+});
+
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const titles = ref<any[]>([]);
+
+// ===   TOC 大纲提取逻辑 ===
+const handleEditorChange = (text: string) => {
+  triggerAutoSave();
+  extractTitles(text);
+};
+
+const extractTitles = (content: string) => {
+  const reg = /(#+)\s+(.+)($|\n)/g;
+  const found = [];
+  let match;
+  
+  while ((match = reg.exec(content)) !== null) {
+    //   这里的修改是关键：增加对捕获组的判断
+    const levelStr = match[1]; // 即 # 号部分
+    const titleStr = match[2]; // 即 标题文字部分
+
+    if (levelStr && titleStr) { // 👈 只有当这两者都存在时，才执行逻辑
+      found.push({
+        level: levelStr.length,
+        title: titleStr.trim(),
+        lineIndex: content.substring(0, match.index).split('\n').length
+      });
+    }
+  }
+  titles.value = found;
+};
+
+const scrollToTitle = (lineIndex: number) => {
+  editorInstance.value?.scrollToLine(lineIndex);
+};
+
+// ===   标签管理逻辑 ===
+const tagInputVisible = ref(false);
+const tagInputValue = ref('');
+const TagInputRef = ref();
+
+const showTagInput = () => {
+  tagInputVisible.value = true;
+  nextTick(() => { TagInputRef.value!.input!.focus(); });
+};
+
+const handleTagInputConfirm = () => {
+  if (tagInputValue.value) {
+    if (!doc.value.tags.includes(tagInputValue.value)) {
+      doc.value.tags.push(tagInputValue.value);
+    }
+  }
+  tagInputVisible.value = false;
+  tagInputValue.value = '';
+};
+
+const handleCloseTag = (tag: string) => {
+  doc.value.tags.splice(doc.value.tags.indexOf(tag), 1);
+};
+
+// === 原有核心功能 (保持不变) ===
+const currentTheme = ref('#FFFFFF');
+const changeTheme = (color: string) => { currentTheme.value = color; };
+const isFavorited = ref(false);
+const commentDrawer = ref(false);
+const comments = ref<any[]>([]);
+const newComment = ref('');
+const loadingComments = ref(false);
 
 const statusClass = computed(() => {
   if (saveStatus.value === '已保存') return 'is-saved';
@@ -114,11 +270,7 @@ const statusClass = computed(() => {
 
 const loadDocument = async () => {
   if (isNewDoc.value) {
-    if (userLevel.value === 1) {
-        ElMessage.error('L1访客无权新建文档！');
-        router.push('/home');
-        return;
-    }
+    if (userLevel.value === 1) { ElMessage.error('L1访客无权新建文档！'); router.push('/home'); return; }
     saveStatus.value = '未保存';
     setTimeout(() => { isReadyToSave.value = true; }, 500);
     return;
@@ -126,27 +278,39 @@ const loadDocument = async () => {
   loading.value = true;
   try {
     const res = await request.get(`/documents/${currentDocId.value}/`);
-    // 🚀 安全回退逻辑：如果后端返回了 null 的 visibility_level，强制给个默认值 1，防止 Element Plus 报错
-    doc.value = {
-      ...res.data,
-      visibility_level: res.data.visibility_level ?? 1 
-    };
+    // 兼容后端 tags 格式
+    const data = res.data;
+    if (data.tags && typeof data.tags === 'string') {
+      data.tags = data.tags.split(',').filter(Boolean);
+    } else if (!data.tags) {
+      data.tags = [];
+    }
+    doc.value = { ...data, visibility_level: data.visibility_level ?? 1 };
     saveStatus.value = '已保存';
+    extractTitles(doc.value.content);
+    
+    if (userLevel.value > 1) {
+      request.post(`/documents/${currentDocId.value}/view/`);
+      const favRes = await request.get(`/documents/${currentDocId.value}/favorite-status/`);
+      isFavorited.value = favRes.data.is_favorited;
+    }
     setTimeout(() => { isReadyToSave.value = true; }, 500);
   } catch (err: any) {
-    ElMessage.error('无法加载文档，可能已被删除或无权限');
+    ElMessage.error('无法加载文档');
     router.push('/home');
-  } finally {
-    loading.value = false;
-  }
+  } finally { loading.value = false; }
 };
 
 const saveDocument = async () => {
   if (!isReadyToSave.value || userLevel.value === 1) return; 
-  saving.value = true;
-  saveStatus.value = '保存中...';
+  saving.value = true; saveStatus.value = '保存中...';
   try {
-    const payload = { ...doc.value, ...(isNewDoc.value ? { folder: initialFolderId } : {}) };
+    const payload = { 
+      ...doc.value, 
+      //  ：去掉 .join(',')，直接把原生的数组传给后端
+      tags: doc.value.tags,
+      ...(isNewDoc.value ? { folder: initialFolderId } : {}) 
+    };
     if (isNewDoc.value) {
       const res = await request.post('/documents/', payload);
       currentDocId.value = res.data.id.toString();
@@ -156,7 +320,13 @@ const saveDocument = async () => {
       await request.patch(`/documents/${currentDocId.value}/`, payload);
     }
     saveStatus.value = '已保存';
-  } catch (err: any) { saveStatus.value = '保存失败'; } finally { saving.value = false; }
+  } catch (err: any) { 
+    saveStatus.value = '保存失败'; 
+    ElMessage.error('保存失败，请检查数据格式或网络状态'); // 加上错误提示方便排查
+    console.error('保存失败详情:', err.response?.data);
+  } finally { 
+    saving.value = false; 
+  }
 };
 
 const triggerAutoSave = () => {
@@ -166,29 +336,59 @@ const triggerAutoSave = () => {
   autoSaveTimer = setTimeout(() => { saveDocument(); }, 2000);
 };
 
-watch(doc, () => { triggerAutoSave(); }, { deep: true });
+// 收藏/分享/评论/导出 (保持代码一致性)
+const toggleFavorite = async () => {
+  try {
+    const res = await request.post(`/documents/${currentDocId.value}/favorite/`);
+    isFavorited.value = res.data.is_favorited;
+    ElMessage.success(res.data.message);
+  } catch (err) { ElMessage.error('操作失败'); }
+};
+const generateShare = async () => {
+  try {
+    const res = await request.post(`/documents/${currentDocId.value}/share/`);
+    const link = `${window.location.origin}/share/${res.data.share_uuid}`;
+    navigator.clipboard.writeText(link);
+    ElMessage.success('分享链接已复制！');
+  } catch (err) { ElMessage.error('生成分享失败'); }
+};
+const fetchComments = async () => {
+  loadingComments.value = true;
+  try {
+    const res = await request.get(`/documents/${currentDocId.value}/comments/`);
+    comments.value = res.data;
+  } catch (err) { ElMessage.error('获取评论失败'); } finally { loadingComments.value = false; }
+};
+const submitComment = async () => {
+  if (!newComment.value.trim()) return ElMessage.warning('请输入内容');
+  try {
+    await request.post(`/documents/${currentDocId.value}/comments/`, { content: newComment.value });
+    newComment.value = ''; fetchComments(); ElMessage.success('评论成功');
+  } catch (err) { ElMessage.error('发表评论失败'); }
+};
+watch(commentDrawer, (val) => { if (val) fetchComments(); });
 
-// 🚀 核心调度中心：处理右上角“...”菜单的所有点击事件
 const handleMoreCommand = (command: string) => {
-  if (command === 'history') {
-    openHistoryDrawer();
-  } else if (command === 'delete') {
-    deleteDocument();
-  } else if (command.startsWith('export_')) {
-    const format = command.replace('export_', ''); // 提取后缀: md, pdf, word, html
-    handleExport(format);
-  }
+  if (command === 'history') openHistoryDrawer();
+  else if (command === 'delete') deleteDocument();
+  else if (command.startsWith('export_')) handleExport(command.replace('export_', ''));
 };
 
-const getEditorHtml = () => {
-  const previewDom = document.querySelector('.github-markdown-body') || document.querySelector('.v-md-editor-preview');
-  return previewDom ? previewDom.innerHTML : '<p>无内容</p>';
+// 辅助函数：将二进制文件流触发浏览器下载
+const downloadBlob = (blob: Blob, filename: string) => {
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  window.URL.revokeObjectURL(url);
 };
 
-const handleExport = (command: string) => {
+// 核心功能：处理各种格式的文档导出
+const handleExport = async (command: string) => {
   const title = doc.value.title || '无标题文档';
   
-  // 🚀 新增原生 Markdown 文件下载功能
+  // 1. Markdown 格式依旧保留前端直接下载（速度最快，无格式丢失风险）
   if (command === 'md') {
     const blob = new Blob([doc.value.content], { type: 'text/markdown;charset=utf-8' });
     downloadBlob(blob, `${title}.md`);
@@ -196,134 +396,111 @@ const handleExport = (command: string) => {
     return;
   }
 
-  const htmlContent = getEditorHtml();
-  const printStyle = `<style>body{font-family:sans-serif;line-height:1.6;padding:40px;color:#333;}table{border-collapse:collapse;width:100%;margin:20px 0;}table,th,td{border:1px solid #ddd;padding:8px;}img{max-width:100%;}pre,code{background-color:#f8f9fa;padding:5px;border-radius:4px;}</style>`;
-  
-  if (command === 'html') {
-    const blob = new Blob([`<!DOCTYPE html><html><head><meta charset="utf-8"><title>${title}</title>${printStyle}</head><body><h1>${title}</h1>${htmlContent}</body></html>`], { type: 'text/html' });
-    downloadBlob(blob, `${title}.html`);
-  } else if (command === 'word') {
-    const blob = new Blob([`<html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'><head><meta charset='utf-8'><title>${title}</title>${printStyle}</head><body><h1>${title}</h1>${htmlContent}</body></html>`], { type: 'application/msword' });
-    downloadBlob(blob, `${title}.doc`);
-  } else if (command === 'pdf') {
-    const pdfDiv = document.createElement('div');
-    pdfDiv.innerHTML = `<h1>${title}</h1>` + htmlContent;
-    html2pdf().set({ margin: 10, filename: `${title}.pdf`, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } }).from(pdfDiv).save();
-  }
-};
-
-const downloadBlob = (blob: Blob, filename: string) => {
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename; a.click();
-  window.URL.revokeObjectURL(url);
-};
-
-const historyDrawer = ref(false);
-const loadingHistory = ref(false);
-const versions = ref<any[]>([]);
-
-const openHistoryDrawer = async () => {
-  historyDrawer.value = true; 
-  loadingHistory.value = true;
+  // 2. HTML / Word / PDF 统统交给后端服务器处理，保证排版完美
+  ElMessage.info(`正在由服务器生成 ${command.toUpperCase()} 文件，请稍候...`);
   try {
-    const res = await request.get(`/documents/${currentDocId.value}/versions/`);
-    versions.value = res.data;
-  } catch (error) { 
-    ElMessage.error('无法加载历史记录，请检查网络或后端配置'); 
-  } finally { 
-    loadingHistory.value = false; 
+    const res = await request.get(`/documents/${currentDocId.value}/export/?format=${command}`, {
+      // ⚠️ 极其关键：告诉 axios 接收二进制文件流，防止下载的文件损坏或乱码
+      responseType: 'blob' 
+    });
+    
+    // 根据导出的命令匹配正确的文件后缀名
+    let ext = command;
+    if (command === 'word') ext = 'docx'; // 后端 python-docx 生成的是标准的 docx格式
+    
+    downloadBlob(res.data, `${title}.${ext}`);
+    ElMessage.success(`🎉 ${command.toUpperCase()} 导出成功！`);
+  } catch (error) {
+    console.error('导出请求失败:', error);
+    ElMessage.error('导出失败，请检查后端导出组件是否已正确配置');
   }
 };
+// ==============================================================
 
-const revertToVersion = (versionId: number) => {
-  ElMessageBox.confirm('确定要恢复到此版本吗？当前未保存的更改将会被覆盖。', '恢复版本', { type: 'warning' })
-  .then(async () => {
-    try {
-      const res = await request.get(`/versions/${versionId}/`);
-      doc.value.title = res.data.title; 
-      doc.value.content = res.data.content;
-      historyDrawer.value = false; 
-      saveStatus.value = '未保存';
-      ElMessage.success('已恢复到选定版本，系统将自动保存！');
-    } catch (error) { ElMessage.error('恢复失败'); }
-  }).catch(() => {});
-};
+const historyDrawer = ref(false); const loadingHistory = ref(false); const versions = ref<any[]>([]);
+const openHistoryDrawer = async () => { historyDrawer.value = true; loadingHistory.value = true; try { const res = await request.get(`/documents/${currentDocId.value}/versions/`); versions.value = res.data; } catch (error) { ElMessage.error('获取历史失败'); } finally { loadingHistory.value = false; } };
+const revertToVersion = (versionId: number) => { ElMessageBox.confirm('确定恢复到此版本？', '恢复', { type: 'warning' }).then(async () => { const res = await request.get(`/versions/${versionId}/`); doc.value.title = res.data.title; doc.value.content = res.data.content; historyDrawer.value = false; saveStatus.value = '未保存'; ElMessage.success('已恢复'); }).catch(() => {}); };
+const deleteDocument = () => { ElMessageBox.confirm('确定永久删除？', '警告', { type: 'error' }).then(async () => { await request.delete(`/documents/${currentDocId.value}/`); ElMessage.success('已删除'); router.push('/home'); }).catch(() => {}); };
 
-const deleteDocument = () => {
-  ElMessageBox.confirm('确定要永久删除这篇文档吗？此操作无法恢复！', '🚨 删除警告', { 
-    type: 'error',
-    confirmButtonText: '确认删除',
-    cancelButtonText: '取消',
-    confirmButtonClass: 'el-button--danger'
-  })
-  .then(async () => {
-    await request.delete(`/documents/${currentDocId.value}/`);
-    ElMessage.success('文档已删除'); 
-    router.push('/home'); 
-  }).catch(() => {});
-};
-
-const goBack = () => {
-  if (saveStatus.value === '未保存' && userLevel.value > 1) saveDocument().then(() => router.push('/home'));
-  else router.push('/home');
-};
-
-onBeforeUnmount(() => {
-  if (autoSaveTimer) clearTimeout(autoSaveTimer);
-  if (saveStatus.value === '未保存' && userLevel.value > 1) saveDocument();
-});
-
+const goBack = () => { if (saveStatus.value === '未保存' && userLevel.value > 1) saveDocument().then(() => router.push('/home')); else router.push('/home'); };
+onBeforeUnmount(() => { if (autoSaveTimer) clearTimeout(autoSaveTimer); });
 onMounted(loadDocument);
 </script>
 
 <style scoped>
-.editor-container { height: 100vh; display: flex; flex-direction: column; background-color: #f2f5f8; }
-/* 现代化头部，增加模糊毛玻璃效果 */
+.editor-layout { height: 100vh; display: flex; flex-direction: column; background-color: #F5F7FA; }
 .editor-header { 
-  background-color: rgba(255, 255, 255, 0.95); 
-  backdrop-filter: blur(12px); 
-  border-bottom: 1px solid rgba(0,0,0,0.06); 
-  display: flex; justify-content: space-between; align-items: center; 
-  padding: 0 24px; height: 60px; z-index: 10; 
+  background-color: rgba(255, 255, 255, 0.95); backdrop-filter: blur(12px); 
+  border-bottom: 1px solid #E8E8E8; display: flex; justify-content: space-between; align-items: center; 
+  padding: 0 24px; height: 60px; z-index: 100; 
 }
 .header-left, .header-right { display: flex; align-items: center; gap: 12px; }
 .header-left { flex: 1; }
-.back-btn { border: none; background: #f0f2f5; color: #606266; transition: all 0.3s ease; }
-.back-btn:hover { background: #e4e7ed; transform: translateX(-2px); }
+.back-btn { border: none; background: #f0f2f5; color: #606266; }
 .title-input { width: 450px; }
-:deep(.title-input .el-input__wrapper) { box-shadow: none !important; background: transparent; padding: 0; font-size: 20px; font-weight: 600; color: #2c3e50; transition: all 0.3s; }
-:deep(.title-input .el-input__inner::placeholder) { color: #c0c4cc; font-weight: normal; }
-:deep(.title-input .el-input__wrapper:hover), :deep(.title-input .el-input__wrapper.is-focus) { box-shadow: 0 2px 0 0 #409eff !important; border-radius: 0; }
+:deep(.title-input .el-input__wrapper) { box-shadow: none !important; background: transparent; padding: 0; font-size: 20px; font-weight: 600; color: #262626; }
 
-/* 状态指示器 */
-.status-indicator { display: flex; align-items: center; gap: 6px; margin-right: 12px; padding: 4px 12px; border-radius: 20px; background: #f8f9fa; }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; transition: background-color 0.3s; }
-.status-dot.is-saved { background-color: #67c23a; box-shadow: 0 0 5px #67c23a80; }
+.status-indicator { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #909399; }
+.status-dot { width: 6px; height: 6px; border-radius: 50%; }
+.status-dot.is-saved { background-color: #67c23a; }
 .status-dot.is-saving { background-color: #e6a23c; animation: pulse 1s infinite; }
 .status-dot.is-unsaved { background-color: #f56c6c; }
-@keyframes pulse { 0% { transform: scale(0.95); opacity: 0.5; } 50% { transform: scale(1.2); opacity: 1; } 100% { transform: scale(0.95); opacity: 0.5; } }
-.save-status { font-size: 13px; font-weight: 500; }
-.save-status.is-saved { color: #67c23a; }
-.save-status.is-saving { color: #e6a23c; }
-.save-status.is-unsaved { color: #f56c6c; }
 
-/* 玻璃态通用按钮 */
-.glass-btn { border-radius: 6px; border: 1px solid rgba(0,0,0,0.08); background: white; transition: all 0.2s; }
-.glass-btn:hover { box-shadow: 0 4px 12px rgba(0,0,0,0.06); background-color: #f9fafc; }
-.icon-only-btn { width: 32px; height: 32px; padding: 0; display: flex; justify-content: center; align-items: center; border-radius: 50%; }
+.action-group { display: flex; gap: 6px; border-right: 1px solid #E8E8E8; padding-right: 12px; margin-right: 6px; }
+.glass-btn { border: none; background: transparent; font-size: 18px; color: #595959; }
+.glass-btn:hover { background-color: #F0F0F0; border-radius: 6px; }
+.icon-only-btn { width: 36px; height: 36px; padding: 0; }
+.is-active-star { color: #FAAD14 !important; }
 
-/* 保存按钮加强 */
-.save-btn { border-radius: 6px; padding: 0 20px; font-weight: bold; }
+.editor-main { flex: 1; padding: 24px 0; overflow-y: auto; }
+.editor-content-wrapper { display: flex; justify-content: center; position: relative; width: 100%; min-height: 100%; }
 
-/* 现代化下拉菜单自定义 */
-.modern-dropdown-menu { min-width: 180px; border-radius: 8px; padding: 8px 0; }
-.danger-item { color: #F56C6C !important; }
-.danger-item:hover { background-color: #fef0f0 !important; color: #F56C6C !important; }
+.paper-container {
+  width: 900px; min-height: 100%; border-radius: 4px; border: 1px solid #E8E8E8;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.06); transition: background-color 0.3s ease;
+  display: flex; flex-direction: column;
+}
 
-/* 编辑器主体与历史卡片 */
-.editor-main { flex: 1; padding: 0; overflow: hidden; height: calc(100vh - 60px); }
-.history-card { border-radius: 8px; border: none; background: #f8f9fa; }
-.history-card h4 { margin: 0 0 8px 0; color: #303133; }
-.history-card p { margin: 0 0 10px 0; font-size: 12px; color: #909399; }
+/*   标签栏样式 */
+.tag-section {
+  padding: 16px 32px 0 32px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.tag-icon { color: #909399; font-size: 14px; }
+.doc-tag { border: none; background: rgba(64, 158, 255, 0.1); color: #409EFF; }
+.tag-input { width: 80px; }
+
+/*   TOC 侧边栏样式 */
+.toc-sidebar {
+  position: sticky; top: 0; width: 220px; height: fit-content; max-height: calc(100vh - 120px);
+  margin-left: 20px; background: transparent; padding: 10px;
+}
+.toc-header {
+  display: flex; align-items: center; gap: 8px; padding: 8px;
+  font-weight: bold; color: #595959; font-size: 14px; border-bottom: 1px solid #e8e8e8;
+}
+.toc-list { padding-top: 10px; }
+.toc-item {
+  padding: 6px 12px; cursor: pointer; border-radius: 4px; font-size: 13px; color: #595959;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: 0.2s;
+}
+.toc-item:hover { background: #E8E8E8; color: #409EFF; }
+.toc-level-1 { font-weight: bold; padding-left: 12px; }
+.toc-level-2 { padding-left: 24px; color: #8c8c8c; }
+.toc-level-3 { padding-left: 36px; font-size: 12px; color: #bfbfbf; }
+
+:deep(.v-md-editor) { box-shadow: none !important; background: transparent !important; }
+:deep(.v-md-editor__toolbar) { background: transparent !important; border-bottom: 1px dashed #E8E8E8; padding: 10px 20px; }
+:deep(.v-md-editor__main) { background: transparent !important; }
+
+/* 评论/历史列表样式保留原有 */
+.comment-container { display: flex; flex-direction: column; height: 100%; }
+.comment-list { flex: 1; overflow-y: auto; padding-right: 10px; }
+.comment-item { margin-bottom: 16px; padding: 12px; background: #F9FAFC; border-radius: 8px; }
+.c-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
+.c-user { font-weight: bold; color: #409EFF; font-size: 13px; }
+.c-time { font-size: 12px; color: #A8ABB2; }
+.c-content { font-size: 14px; color: #303133; line-height: 1.5; }
+.comment-input-area { margin-top: 16px; border-top: 1px solid #EBEEF5; padding-top: 16px; }
+
+@keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.4; } 100% { opacity: 1; } }
 </style>

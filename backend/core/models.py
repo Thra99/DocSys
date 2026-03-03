@@ -21,7 +21,7 @@ class ProjectGroup(models.Model):
 class UserProfile(models.Model):
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
     level = models.IntegerField(choices=LEVEL_CHOICES, default=1, verbose_name="权限等级")
-    # 🚀 新增：系统唯一最高管理员标识
+    #   新增：系统唯一最高管理员标识
     is_system_admin = models.BooleanField(default=False, verbose_name="系统管理员")
     
     department = models.ForeignKey(Department, on_delete=models.SET_NULL, null=True, blank=True)
@@ -37,6 +37,12 @@ class Folder(models.Model):
     allowed_users = models.ManyToManyField(User, related_name='accessible_folders', blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+class Tag(models.Model):
+    name = models.CharField(max_length=50, unique=True, verbose_name="标签名称")
+    
+    def __str__(self):
+        return self.name
+
 class Document(models.Model):
     title = models.CharField(max_length=200)
     content = models.TextField(null=True, blank=True)
@@ -47,13 +53,16 @@ class Document(models.Model):
     project_group = models.ForeignKey(ProjectGroup, on_delete=models.SET_NULL, null=True, blank=True)
     allowed_users = models.ManyToManyField(User, related_name='accessible_documents', blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+    tags = models.ManyToManyField(Tag, related_name='documents', blank=True, verbose_name="文档标签")
+    view_count = models.PositiveIntegerField(default=0, verbose_name="阅读量")
+
 
 @receiver(post_save, sender=User)
 def auto_assign_user_level(sender, instance, created, **kwargs):
     if created:
         user_count = User.objects.count()
         if user_count == 1:
-            # 🚀 第一个用户不仅是 L5，而且是唯一的系统管理员
+            #   第一个用户不仅是 L5，而且是唯一的系统管理员
             UserProfile.objects.get_or_create(user=instance, defaults={'level': 5, 'is_system_admin': True})
             print(f"检测到首位用户 {instance.username}，已自动分配 L5 及系统管理员身份")
         else:
